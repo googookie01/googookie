@@ -33,6 +33,8 @@ USE_TZ = True
 # Free key: https://aistudio.google.com/apikey
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")  # change if Google renames it
+GEMINI_FALLBACK_MODELS = [m.strip() for m in os.environ.get(
+    "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]  # backups if busy
 GEMINI_USE_GOOGLE_SEARCH = os.environ.get("GEMINI_USE_GOOGLE_SEARCH", "0") == "1"  # usually paid-only
 RATE_LIMIT_PER_HOUR = int(os.environ.get("RATE_LIMIT_PER_HOUR", "10"))  # per IP
 
