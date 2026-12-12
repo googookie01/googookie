@@ -2,6 +2,7 @@
 plus free internet info (Wikipedia) as reference material."""
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -74,10 +75,9 @@ def _extract_json(text: str) -> dict:
 
 
 def _call_gemini(prompt: str) -> str:
+    """Calls Gemini. If the model is busy (503) or limited (429), retries and tries backup models."""
     if not settings.GEMINI_API_KEY:
         raise GenerationError("Server is missing GEMINI_API_KEY (free key from aistudio.google.com/apikey).")
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}")
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -87,23 +87,45 @@ def _call_gemini(prompt: str) -> str:
         body["tools"] = [{"google_search": {}}]
     else:
         body["generationConfig"]["responseMimeType"] = "application/json"
-    try:
-        out = _http_json(url, body, timeout=120)
-        return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="ignore")[:300]
-        if exc.code == 429:
-            raise GenerationError("Free API limit reached for now. Wait a minute and try again.")
-        if exc.code in (400, 403):
-            raise GenerationError(f"API key problem or bad request: {detail}")
-        if exc.code == 404:
-            raise GenerationError(f"Model '{settings.GEMINI_MODEL}' not found. Set GEMINI_MODEL to a free model "
-                                  "listed at aistudio.google.com.")
-        raise GenerationError(f"AI service error {exc.code}: {detail}")
-    except (KeyError, IndexError):
-        raise GenerationError("The AI returned an empty answer. Please try again.")
-    except Exception as exc:
-        raise GenerationError(f"Could not reach the AI service: {exc}")
+
+    models = [settings.GEMINI_MODEL] + [m for m in settings.GEMINI_FALLBACK_MODELS if m != settings.GEMINI_MODEL]
+    deadline = time.monotonic() + 105          # stay below the 120 s server timeout
+    busy = False
+    last_error = ""
+    for model in models:
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{model}:generateContent?key={settings.GEMINI_API_KEY}")
+        for attempt in range(2):
+            left = deadline - time.monotonic()
+            if left < 8:
+                break
+            try:
+                out = _http_json(url, body, timeout=min(60, left))
+                return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode(errors="ignore")[:300]
+                last_error = f"{exc.code}: {detail}"
+                if exc.code in (500, 502, 503, 504, 429):
+                    busy = True
+                    if attempt == 0:
+                        time.sleep(3)          # short pause, then retry the same model once
+                        continue
+                    break                      # then move on to the next model
+                if exc.code == 404:
+                    break                      # model name not available: try the next one
+                if exc.code in (400, 401, 403):
+                    raise GenerationError(f"API key problem or bad request: {detail}")
+                break
+            except (KeyError, IndexError):
+                last_error = "empty answer"
+                break
+            except Exception as exc:           # timeouts / network
+                last_error = str(exc)
+                break
+    if busy:
+        raise GenerationError("The free AI is very busy right now. Please wait about a minute and click "
+                              "Generate again.")
+    raise GenerationError(f"Could not get a paper from the AI ({last_error}). Check GEMINI_MODEL and your key.")
 
 
 def generate_paper(d: dict) -> dict:
