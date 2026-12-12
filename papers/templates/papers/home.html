@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter Question Paper Maker – Class 1 to 12 | Science, Commerce, Arts</title>
+<meta name="description" content="Free chapter-wise question paper maker for Class 1 to 12, all boards, including Class 11 and 12 PCM, PCB, PCMB, Commerce and Arts.">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root { --brand:#3b82f6; --brand2:#1d4ed8; }
+  [data-bs-theme="dark"] { --bs-body-bg:#0a1020; --bs-body-color:#e6ebf7; --bs-card-bg:#111a30; --bs-border-color:#1f2f55; --bs-secondary-bg:#0e1730; --bs-tertiary-bg:#0e1730; }
+  [data-bs-theme="light"] { --bs-body-bg:#eef3ff; --bs-card-bg:#ffffff; }
+  body { background: var(--bs-body-bg); }
+  .navbar { background: linear-gradient(90deg,#0b1f4d,#1d4ed8); }
+  .hero { background: radial-gradient(1200px 400px at 20% -10%, #1d4ed8 0%, transparent 60%), linear-gradient(180deg,#0b1f4d,#0a1020);
+          color:#fff; padding:56px 0 90px; }
+  .hero h1 { font-weight:800; letter-spacing:-.5px; }
+  .hero .badge { background:rgba(59,130,246,.25); color:#bcd4ff; font-weight:600; }
+  .form-card { margin-top:-60px; border:1px solid var(--bs-border-color); border-radius:18px; background:var(--bs-card-bg);
+               box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  .form-label { font-weight:600; font-size:.85rem; }
+  .btn-brand { background:linear-gradient(90deg,var(--brand),var(--brand2)); border:0; color:#fff; font-weight:700; }
+  .btn-brand:hover { filter:brightness(1.12); color:#fff; }
+  .chip { border:1px solid var(--bs-border-color); background:transparent; color:inherit; border-radius:50px; padding:4px 14px; font-size:.85rem; }
+  .chip:hover { background:var(--brand); border-color:var(--brand); color:#fff; }
+  .feat i { font-size:1.6rem; color:var(--brand); }
+  .paper-card { border:1px solid var(--bs-border-color); border-radius:18px; background:var(--bs-card-bg); }
+  .paper-head { border-bottom:2px solid var(--brand); }
+  .sec-title { background:linear-gradient(90deg,var(--brand2),var(--brand)); color:#fff; padding:6px 14px; border-radius:8px; font-weight:700; margin-top:22px; }
+  .q { display:flex; gap:12px; padding:8px 0; border-bottom:1px dashed var(--bs-border-color); }
+  .q .n { min-width:30px; font-weight:700; color:var(--brand); } .q .m { margin-left:auto; font-weight:700; white-space:nowrap; }
+  .opts { list-style:none; padding:0; margin:8px 0 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; }
+  #key { display:none; }
+  .hp { position:absolute; left:-9999px; }
+  @media (max-width:576px){ .opts{grid-template-columns:1fr;} }
+  @media print {
+    :root, [data-bs-theme] { --bs-body-bg:#fff; --bs-body-color:#000; --bs-card-bg:#fff; --bs-border-color:#999; color-scheme:light; }
+    body { background:#fff !important; color:#000 !important; }
+    .noprint { display:none !important; }
+    .paper-card { border:0; } .sec-title { background:#eee !important; color:#000 !important; border:1px solid #000; }
+    .q .n { color:#000; } #key.show { display:block !important; page-break-before:always; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="navbar navbar-dark noprint">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="/"><i class="bi bi-journal-check me-2"></i>PaperMaker</a>
+    <button class="btn btn-sm btn-outline-light" id="themeBtn" type="button"><i class="bi bi-sun"></i> Light / Dark</button>
+  </div>
+</nav>
+
+<header class="hero noprint">
+  <div class="container text-center">
+    <span class="badge rounded-pill px-3 py-2 mb-3"><i class="bi bi-stars"></i> AI + live internet search</span>
+    <h1 class="display-5">Chapter-wise Question Paper Maker</h1>
+    <p class="lead opacity-75 mb-0">Class 1 to 12 &bull; Any board &bull; Any subject &bull; Ready to print in a minute</p>
+  </div>
+</header>
+
+<main class="container pb-5">
+  <div class="noprint">
+    {% if error %}<div class="alert alert-danger mt-4"><i class="bi bi-exclamation-triangle me-2"></i>{{ error }}</div>{% endif %}
+
+    <form method="post" id="f" class="form-card p-4 p-md-5 mb-4">
+      {% csrf_token %}
+      <h4 class="mb-4"><i class="bi bi-pencil-square text-primary me-2"></i>Enter chapter details</h4>
+      <div class="row g-3">
+        <div class="col-md-4">{{ form.student_class.label_tag }}{{ form.student_class }}<div class="text-danger small">{{ form.student_class.errors }}</div></div>
+        <div class="col-md-8">{{ form.board.label_tag }}{{ form.board }}<div class="text-danger small">{{ form.board.errors }}</div>
+          <datalist id="boards">{% for b in boards %}<option value="{{ b }}">{% endfor %}</datalist></div>
+        <div class="col-12 d-none" id="streamBox">{{ form.stream.label_tag }}{{ form.stream }}<div class="text-danger small">{{ form.stream.errors }}</div></div>
+        <div class="col-md-6">{{ form.subject.label_tag }}{{ form.subject }}<div class="text-danger small">{{ form.subject.errors }}</div>
+          <div id="chips" class="d-flex flex-wrap gap-2 mt-2"></div></div>
+        <div class="col-md-6">{{ form.chapter.label_tag }}{{ form.chapter }}<div class="text-danger small">{{ form.chapter.errors }}</div></div>
+        <div class="col-md-4">{{ form.total_marks.label_tag }}{{ form.total_marks }}<div class="text-danger small">{{ form.total_marks.errors }}</div></div>
+        <div class="col-md-4">{{ form.difficulty.label_tag }}{{ form.difficulty }}</div>
+        <div class="col-md-4">{{ form.language.label_tag }}{{ form.language }}</div>
+        <div class="col-12">{{ form.extra.label_tag }}{{ form.extra }}</div>
+      </div>
+      <div class="hp">{{ form.website }}</div>
+      <button type="submit" id="go" class="btn btn-brand btn-lg w-100 mt-4 py-3">
+        <span id="spin" class="spinner-border spinner-border-sm me-2 d-none"></span>
+        <span id="goText"><i class="bi bi-magic me-2"></i>Generate question paper</span>
+      </button>
+      <div id="ld" class="text-center text-secondary small mt-3 d-none">Searching the web and writing your paper… this takes 20–60 seconds.</div>
+    </form>
+  </div>
+
+  {% if paper %}
+  <div class="paper-card p-4 p-md-5 mt-4">
+    <div class="paper-head text-center pb-3 mb-3">
+      <h3 class="fw-bold mb-1">{{ paper.title|default:"Question Paper" }}</h3>
+      <div class="text-secondary">{{ paper.board }} &bull; Class {{ paper.class }}{% if paper.stream %} &bull; {{ paper.stream }}{% endif %} &bull; {{ paper.subject }}</div>
+      <div class="fw-semibold">Chapter: {{ paper.chapter }}</div>
+    </div>
+    <div class="d-flex justify-content-between fw-semibold mb-3">
+      <span><i class="bi bi-clock"></i> Time: {{ paper.time_minutes }} min</span>
+      <span><i class="bi bi-award"></i> Max Marks: {{ paper.total_marks }}</span>
+    </div>
+
+    {% if paper.general_instructions %}
+      <strong>General Instructions</strong>
+      <ol class="small">{% for i in paper.general_instructions %}<li>{{ i }}</li>{% endfor %}</ol>
+    {% endif %}
+
+    {% for s in paper.sections %}
+      <div class="sec-title">{{ s.name }}</div>
+      {% if s.instructions %}<div class="small text-secondary mt-1">{{ s.instructions }}</div>{% endif %}
+      {% for q in s.questions %}
+        <div class="q"><span class="n">{{ q.no }}.</span>
+          <div>{{ q.text }}
+            {% if q.options %}<ul class="opts">{% for o in q.options %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
+          </div><span class="m">[{{ q.marks }}]</span></div>
+      {% endfor %}
+    {% endfor %}
+
+    <div id="key" class="mt-4"><h4 class="text-center">Answer Key</h4>
+      {% for a in paper.answer_key %}<p class="mb-2"><strong>{{ a.no }}.</strong> {{ a.answer }}</p>{% endfor %}
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mt-4 noprint">
+      <button class="btn btn-brand" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print / Save as PDF</button>
+      <button class="btn btn-outline-primary" onclick="toggleKey()"><i class="bi bi-key me-1"></i>Show / hide answer key</button>
+      <a class="btn btn-outline-secondary" href="/"><i class="bi bi-arrow-repeat me-1"></i>New paper</a>
+    </div>
+    {% if paper.sources %}<p class="small text-secondary mt-3 noprint mb-0">Sources used: {{ paper.sources|join:", " }}</p>{% endif %}
+    <p class="small text-secondary noprint mb-0">AI-generated – teachers should review before use.</p>
+  </div>
+  {% endif %}
+
+  <div class="row text-center g-4 mt-4 noprint feat">
+    <div class="col-md-4"><i class="bi bi-globe2"></i><h6 class="mt-2">Uses internet info</h6><p class="small text-secondary">Looks up the chapter syllabus online.</p></div>
+    <div class="col-md-4"><i class="bi bi-mortarboard"></i><h6 class="mt-2">Class 1–12, any board</h6><p class="small text-secondary">Science (PCM, PCB, PCMB), Commerce, Arts &amp; all boards.</p></div>
+    <div class="col-md-4"><i class="bi bi-file-earmark-pdf"></i><h6 class="mt-2">Print or save PDF</h6><p class="small text-secondary">Includes a ready answer key.</p></div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  document.getElementById('f').addEventListener('submit', function(){
+    var b=document.getElementById('go'); b.disabled=true;
+    document.getElementById('spin').classList.remove('d-none');
+    document.getElementById('goText').textContent='Generating…';
+    document.getElementById('ld').classList.remove('d-none');
+  });
+  var SUBJ={
+    low:["Maths","Science","English","Hindi","Social Science","EVS","Computer"],
+    "Science – PCM":["Physics","Chemistry","Mathematics","English","Computer Science"],
+    "Science – PCB":["Physics","Chemistry","Biology","English","Physical Education"],
+    "Science – PCMB":["Physics","Chemistry","Mathematics","Biology","English"],
+    "Commerce":["Accountancy","Business Studies","Economics","Mathematics","English"],
+    "Arts / Humanities":["History","Geography","Political Science","Economics","Sociology","Psychology","English"]
+  };
+  function refresh(){
+    var cls=parseInt(document.getElementById('id_student_class').value,10);
+    var sb=document.getElementById('streamBox'), st=document.getElementById('id_stream');
+    var senior=cls>=11; sb.classList.toggle('d-none',!senior);
+    var key=senior?st.value.split(' (')[0]:'low';
+    var list=SUBJ[key]||[]; var box=document.getElementById('chips'); box.innerHTML='';
+    list.forEach(function(n){ var b=document.createElement('button'); b.type='button'; b.className='chip'; b.textContent=n;
+      b.onclick=function(){document.getElementById('id_subject').value=n;}; box.appendChild(b); });
+  }
+  document.getElementById('id_student_class').addEventListener('change',refresh);
+  document.getElementById('id_stream').addEventListener('change',refresh);
+  refresh();
+  });
+  function toggleKey(){ var k=document.getElementById('key'); k.classList.toggle('show');
+    k.style.display=(k.style.display==='block')?'none':'block'; }
+  var html=document.documentElement;
+  try{ var t=localStorage.getItem('theme'); if(t) html.setAttribute('data-bs-theme',t); }catch(e){}
+  document.getElementById('themeBtn').addEventListener('click', function(){
+    var n=html.getAttribute('data-bs-theme')==='dark'?'light':'dark';
+    html.setAttribute('data-bs-theme',n); try{localStorage.setItem('theme',n);}catch(e){}
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+"""Builds a chapter-wise question paper using a FREE AI API (Google Gemini)
+plus free internet info (Wikipedia) as reference material."""
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from django.conf import settings
+
+SYSTEM = """You are an experienced Indian school teacher and paper-setter.
+Set a fair, accurate question paper ONLY on the given chapter, in the style of the given board
+and class level (age-appropriate language; for classes 1-5 use simple, short questions).
+Use your knowledge of the board's syllabus/textbook, and the reference notes from the internet if provided.
+Write original questions; never copy from websites.
+Reply with ONLY one JSON object (no markdown fences, no commentary) in this schema:
+{
+ "title": str, "board": str, "class": int, "subject": str, "chapter": str,
+ "time_minutes": int, "total_marks": int,
+ "general_instructions": [str],
+ "sections": [{"name": str, "instructions": str,
+    "questions": [{"no": int, "text": str, "marks": int, "options": [str] }]}],
+ "answer_key": [{"no": int, "answer": str}],
+ "sources": [str]
+}
+"options" only for MCQs (otherwise omit or empty). Section marks must add up to total_marks."""
+
+
+class GenerationError(Exception):
+    pass
+
+
+def _http_json(url, payload=None, timeout=90):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
+                                                          "User-Agent": "PaperMaker/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def fetch_web_notes(d) -> tuple[str, list]:
+    """Free internet info: top Wikipedia extracts for the chapter topic."""
+    topic = re.sub(r"(?i)chapter\s*\d*\s*[-–:.]*", "", d["chapter"]).strip() or d["chapter"]
+    q = urllib.parse.quote(f"{topic} {d['subject']}")
+    try:
+        found = _http_json(
+            f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}"
+            "&srlimit=2&format=json", timeout=10)["query"]["search"]
+        notes, sources = [], []
+        for item in found:
+            t = urllib.parse.quote(item["title"])
+            page = _http_json(
+                "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1"
+                f"&exintro=1&titles={t}&format=json", timeout=10)["query"]["pages"]
+            for p in page.values():
+                text = (p.get("extract") or "")[:1800]
+                if text:
+                    notes.append(f"[{p['title']}]\n{text}")
+                    sources.append(f"Wikipedia: {p['title']}")
+        return "\n\n".join(notes), sources
+    except Exception:
+        return "", []  # internet notes are optional
+
+
+def _extract_json(text: str) -> dict:
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise GenerationError("The AI did not return a valid paper. Please try again.")
+    try:
+        return json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        raise GenerationError("Could not read the generated paper. Please try again.")
+
+
+def _call_gemini(prompt: str) -> str:
+    if not settings.GEMINI_API_KEY:
+        raise GenerationError("Server is missing GEMINI_API_KEY (free key from aistudio.google.com/apikey).")
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}")
+    body = {
+        "systemInstruction": {"parts": [{"text": SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 8000},
+    }
+    if settings.GEMINI_USE_GOOGLE_SEARCH:  # needs paid plan on most models
+        body["tools"] = [{"google_search": {}}]
+    else:
+        body["generationConfig"]["responseMimeType"] = "application/json"
+    try:
+        out = _http_json(url, body, timeout=120)
+        return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="ignore")[:300]
+        if exc.code == 429:
+            raise GenerationError("Free API limit reached for now. Wait a minute and try again.")
+        if exc.code in (400, 403):
+            raise GenerationError(f"API key problem or bad request: {detail}")
+        if exc.code == 404:
+            raise GenerationError(f"Model '{settings.GEMINI_MODEL}' not found. Set GEMINI_MODEL to a free model "
+                                  "listed at aistudio.google.com.")
+        raise GenerationError(f"AI service error {exc.code}: {detail}")
+    except (KeyError, IndexError):
+        raise GenerationError("The AI returned an empty answer. Please try again.")
+    except Exception as exc:
+        raise GenerationError(f"Could not reach the AI service: {exc}")
+
+
+def generate_paper(d: dict) -> dict:
+    notes, sources = fetch_web_notes(d)
+    prompt = (
+        f"Class: {d['student_class']}\nBoard: {d['board']}\n"
+        + (f"Stream: {d['stream']}\n" if d.get("stream") else "")
+        + f"Subject: {d['subject']}\n"
+        f"Chapter: {d['chapter']}\nTotal marks: {d['total_marks']}\n"
+        f"Difficulty: {d['difficulty']}\nLanguage of paper: {d['language']}\n"
+        f"Extra notes from user: {d.get('extra') or 'none'}\n"
+        "Include a mix of question types suitable for this board and class "
+        "(MCQ / very short / short / long, or fill-in-the-blanks and match-the-following for lower classes).\n"
+    )
+    if d["student_class"] >= 11:
+        prompt += ("This is a senior secondary (Class 11/12) paper: follow the board's latest exam pattern, "
+                   "include numericals/application, case-based or assertion-reason questions where suitable "
+                   "for the subject, and use a proper section-wise structure (A, B, C...).\n")
+    if notes:
+        prompt += f"\nReference notes from the internet:\n{notes}\n"
+    paper = _extract_json(_call_gemini(prompt))
+    paper["stream"] = d.get("stream", "")
+    paper.setdefault("sections", [])
+    paper.setdefault("answer_key", [])
+    paper["sources"] = list(paper.get("sources") or []) + sources
+    return paper
