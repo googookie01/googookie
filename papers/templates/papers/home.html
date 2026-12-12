@@ -32,6 +32,7 @@
   .q .n { min-width:30px; font-weight:700; color:var(--brand); } .q .m { margin-left:auto; font-weight:700; white-space:nowrap; }
   .opts { list-style:none; padding:0; margin:8px 0 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; }
   #key { display:none; }
+  #key.show { display:block; }
   .hp { position:absolute; left:-9999px; }
   @media (max-width:576px){ .opts{grid-template-columns:1fr;} }
   @media print {
@@ -123,7 +124,7 @@
 
     <div class="d-flex flex-wrap gap-2 mt-4 noprint">
       <button class="btn btn-brand" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print / Save as PDF</button>
-      <button class="btn btn-outline-primary" onclick="toggleKey()"><i class="bi bi-key me-1"></i>Show / hide answer key</button>
+      <button type="button" id="keyBtn" class="btn btn-outline-primary" onclick="toggleKey()"><i class="bi bi-key me-1"></i>Show answer key</button>
       <a class="btn btn-outline-secondary" href="/"><i class="bi bi-arrow-repeat me-1"></i>New paper</a>
     </div>
     {% if paper.sources %}<p class="small text-secondary mt-3 noprint mb-0">Sources used: {{ paper.sources|join:", " }}</p>{% endif %}
@@ -166,9 +167,11 @@
   document.getElementById('id_student_class').addEventListener('change',refresh);
   document.getElementById('id_stream').addEventListener('change',refresh);
   refresh();
-  });
-  function toggleKey(){ var k=document.getElementById('key'); k.classList.toggle('show');
-    k.style.display=(k.style.display==='block')?'none':'block'; }
+  function toggleKey(){
+    var k=document.getElementById('key'); if(!k) return;
+    var on=k.classList.toggle('show');
+    var b=document.getElementById('keyBtn'); if(b) b.innerHTML='<i class="bi bi-key me-1"></i>'+(on?'Hide answer key':'Show answer key');
+  }
   var html=document.documentElement;
   try{ var t=localStorage.getItem('theme'); if(t) html.setAttribute('data-bs-theme',t); }catch(e){}
   document.getElementById('themeBtn').addEventListener('click', function(){
