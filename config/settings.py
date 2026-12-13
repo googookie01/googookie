@@ -32,10 +32,13 @@ USE_TZ = True
 # --- Question paper generator settings ---
 # Free key: https://aistudio.google.com/apikey
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+# Optional: several free keys (from different Google accounts), comma separated. Used if one hits its limit.
+GEMINI_API_KEYS = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()] or (
+    [GEMINI_API_KEY] if GEMINI_API_KEY else [])
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")  # change if Google renames it
 GEMINI_FALLBACK_MODELS = [m.strip() for m in os.environ.get(
-    "GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]  # backups if busy
-GEMINI_USE_GOOGLE_SEARCH = os.environ.get("GEMINI_USE_GOOGLE_SEARCH", "0") == "1"  # usually paid-only
+    "GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite").split(",") if m.strip()]  # backups if busy
+GEMINI_USE_GOOGLE_SEARCH = os.environ.get("GEMINI_USE_GOOGLE_SEARCH", "auto")  # "auto" (try, then fall back), "1" force, "0" off
 RATE_LIMIT_PER_HOUR = int(os.environ.get("RATE_LIMIT_PER_HOUR", "10"))  # per IP
 
 # --- Hosting (Render etc.) ---
