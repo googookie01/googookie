@@ -2,6 +2,7 @@
 plus free internet info (Wikipedia) as reference material."""
 import json
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -139,7 +140,7 @@ def _call_gemini(prompt: str):
                 url = ("https://generativelanguage.googleapis.com/v1beta/models/"
                        f"{model}:generateContent?key={key}")
                 try:
-                    out = _http_json(url, make_body(state["search"]), timeout=min(60, left))
+                    out = _http_json(url, make_body(state["search"]), timeout=min(25 if state["search"] else 55, left))
                     cand = out["candidates"][0]
                     text = "".join(p.get("text", "") for p in cand["content"]["parts"])
                     web = []
@@ -171,6 +172,15 @@ def _call_gemini(prompt: str):
                     break
                 except Exception as exc:       # timeouts / network
                     state["last_error"] = str(exc)
+                    slow = isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).lower()
+                    if state["search"] and mode == "auto":
+                        # live search is slow or blocked: switch it off for a while and retry this model
+                        state["search"] = False
+                        cache.set("gemini_no_search", True, 1800)
+                        tries -= 1
+                        continue
+                    if slow:
+                        seen["timeout"] = seen.get("timeout", 0) + 1
                     break
             state["first"] = False
         return None
@@ -182,6 +192,9 @@ def _call_gemini(prompt: str):
         result = try_pairs([(m, k) for m in _discover_models(keys[0])[:6] for k in keys])
     if result is not None:
         return result
+    if seen.get("timeout") and not (seen.get(429) or seen.get(503)):
+        raise GenerationError("The AI took too long to answer. Please click Generate again (the second try is "
+                              "often faster). A smaller 'Total marks' value also makes it faster.")
     if seen.get(429) and not seen.get(503):
         raise GenerationError("The free usage limit of the AI key is finished for now (too many papers in a short "
                               "time). Please try again after a few minutes, or later today.")
