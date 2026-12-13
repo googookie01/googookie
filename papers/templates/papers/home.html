@@ -97,47 +97,13 @@
     </form>
   </div>
 
-  {% if paper %}
-  <div class="paper-card p-4 p-md-5 mt-4">
-    <div class="paper-head text-center pb-3 mb-3">
-      <h3 class="fw-bold mb-1">{{ paper.title|default:"Question Paper" }}</h3>
-      <div class="text-secondary">{{ paper.board }} &bull; Class {{ paper.class }}{% if paper.stream %} &bull; {{ paper.stream }}{% endif %} &bull; {{ paper.subject }}</div>
-      <div class="fw-semibold">Chapter: {{ paper.chapter }}</div>
+  {% if job_id %}
+  <div id="result" class="result-box mt-4" data-job="{{ job_id }}">
+    <div class="paper-wait text-center p-5">
+      <div class="spinner-border text-primary mb-3" role="status"></div>
+      <h5 class="mb-1">Writing your question paper…</h5>
+      <p class="text-secondary small mb-0">This usually takes 30–90 seconds. Please keep this page open.</p>
     </div>
-    <div class="d-flex justify-content-between fw-semibold mb-3">
-      <span><i class="bi bi-clock"></i> Time: {{ paper.time_minutes }} min</span>
-      <span><i class="bi bi-award"></i> Max Marks: {{ paper.total_marks }}</span>
-    </div>
-
-    {% if paper.general_instructions %}
-      <strong>General Instructions</strong>
-      <ol class="small">{% for i in paper.general_instructions %}<li>{{ i }}</li>{% endfor %}</ol>
-    {% endif %}
-
-    {% for s in paper.sections %}
-      <div class="sec-title">{{ s.name }}</div>
-      {% if s.instructions %}<div class="small text-secondary mt-1">{{ s.instructions }}</div>{% endif %}
-      {% for q in s.questions %}
-        <div class="q"><span class="n">{{ q.no }}.</span>
-          <div>{{ q.text }}
-            {% if q.options %}<ul class="opts">{% for o in q.options %}<li>{{ o }}</li>{% endfor %}</ul>{% endif %}
-          </div><span class="m">[{{ q.marks }}]</span></div>
-      {% endfor %}
-    {% endfor %}
-
-    <div id="key" class="mt-4"><h4 class="text-center">Answer Key</h4>
-      {% for a in paper.answer_key %}<p class="mb-2"><strong>{{ a.no }}.</strong> {{ a.answer }}</p>{% endfor %}
-    </div>
-
-    <div class="d-flex flex-wrap gap-2 mt-4 noprint">
-      <button type="button" class="btn btn-brand" onclick="downloadPdf(false,this)"><i class="bi bi-file-earmark-pdf me-1"></i>Download PDF</button>
-      <button type="button" class="btn btn-brand" onclick="downloadPdf(true,this)"><i class="bi bi-file-earmark-pdf-fill me-1"></i>PDF with answer key</button>
-      <button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print</button>
-      <button type="button" id="keyBtn" class="btn btn-outline-primary" onclick="toggleKey()"><i class="bi bi-key me-1"></i>Show answer key</button>
-      <a class="btn btn-outline-secondary" href="/"><i class="bi bi-arrow-repeat me-1"></i>New paper</a>
-    </div>
-    {% if paper.sources %}<p class="small text-secondary mt-3 noprint mb-0">Sources used: {{ paper.sources|join:", " }}</p>{% endif %}
-    <p class="small text-secondary noprint mb-0">AI-generated – teachers should review before use.</p>
   </div>
   {% endif %}
 
@@ -216,6 +182,26 @@
       {left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}]});
   }
   window.addEventListener('load',renderMath);
+  // ---- wait for the paper (background job) ----
+  (function(){
+    var box=document.getElementById('result'); if(!box) return;
+    var id=box.getAttribute('data-job'), tries=0;
+    box.scrollIntoView({behavior:'smooth',block:'start'});
+    function fail(msg){
+      box.innerHTML='<div class="alert alert-danger mb-0"></div>';
+      box.firstChild.textContent=msg;
+    }
+    function poll(){
+      tries++;
+      fetch('/status/'+id+'/',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+        if(d.status==='done'){ box.innerHTML=d.html; renderMath(); }
+        else if(d.status==='error'){ fail(d.error||'Something went wrong. Please try again.'); }
+        else if(tries>100){ fail('This is taking too long. Please click Generate again.'); }
+        else { setTimeout(poll,2500); }
+      }).catch(function(){ if(tries>100){ fail('Connection problem. Please try again.'); } else { setTimeout(poll,4000); } });
+    }
+    poll();
+  })();
   var html=document.documentElement;
   try{ var t=localStorage.getItem('theme'); if(t) html.setAttribute('data-bs-theme',t); }catch(e){}
   document.getElementById('themeBtn').addEventListener('click', function(){

@@ -15,7 +15,8 @@ SYSTEM = """You are an experienced Indian school teacher and paper-setter.
 Set a fair, accurate question paper ONLY on the given chapter, in the style of the given board
 and class level (age-appropriate language; for classes 1-5 use simple, short questions).
 Use your knowledge of the board's syllabus/textbook, and the reference notes from the internet if provided.
-Write original questions; never copy from websites.\nWrite ALL maths, formulas, equations, powers, roots, fractions and Greek letters in LaTeX and wrap EVERY expression in $...$ (also inside MCQ options, e.g. "$\\frac{\\sqrt{5}}{2}$"). Chemical formulas like H2O may be written as $\\mathrm{H_2O}$. Do not label options with letters; just list the option texts.
+Write original questions; never copy from websites.
+Write ALL maths, formulas, equations, powers, roots, fractions and Greek letters in LaTeX and wrap EVERY expression in $...$ (also inside MCQ options). Chemical formulas may be written as $\\mathrm{H_2O}$. IMPORTANT: your whole reply is JSON, so every LaTeX backslash must be DOUBLED inside the JSON strings, e.g. "$\\\\frac{\\\\sqrt{5}}{2}$" and "$\\\\omega$". Do not label options with letters; just list the option texts.
 Reply with ONLY one JSON object (no markdown fences, no commentary) in this schema:
 {
  "title": str, "board": str, "class": int, "subject": str, "chapter": str,
@@ -65,15 +66,28 @@ def fetch_web_notes(d) -> tuple[str, list]:
         return "", []  # internet notes are optional
 
 
+_LATEX_EXACT = ("frac|theta|tan|tau|times|therefore|to|tilde|top|tfrac|beta|bar|begin|binom|because|bot|"
+                "forall|flat|fbox|frown|nu|neq|ne|neg|nabla|notin|not|ni|rho|rangle|rbrace|rceil|rfloor|rm|real|"
+                "upsilon|underline|uparrow|uplus|bullet")
+_LATEX_PREFIX = "text|right|big|triangle"
+_RE_LATEX_ESC = re.compile(r"(?<!\\)\\(?=(?:(?:" + _LATEX_EXACT + r")(?![a-zA-Z])|(?:" + _LATEX_PREFIX + r")))")
+_RE_BAD_ESC = re.compile(r'(?<!\\)\\(?![\\"/bfnrtu])')
+
+
 def _extract_json(text: str) -> dict:
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end == -1:
         raise GenerationError("The AI did not return a valid paper. Please try again.")
-    try:
-        return json.loads(text[start:end + 1])
-    except json.JSONDecodeError:
-        raise GenerationError("Could not read the generated paper. Please try again.")
+    raw = text[start:end + 1]
+    # LaTeX such as \\frac or \\sqrt inside JSON strings: make the backslashes valid JSON escapes
+    fixed = _RE_BAD_ESC.sub(r"\\\\", _RE_LATEX_ESC.sub(r"\\\\", raw))
+    for candidate in (fixed, raw):
+        try:
+            return json.loads(candidate, strict=False)
+        except json.JSONDecodeError:
+            continue
+    raise GenerationError("Could not read the generated paper. Please try again.")
 
 
 def _discover_models(key: str) -> list:
@@ -98,7 +112,7 @@ def _discover_models(key: str) -> list:
     return found
 
 
-def _call_gemini(prompt: str):
+def _call_gemini(prompt: str, budget: float = 170):
     """Returns (text, web_sources).
     - Tries Google Search grounding (live internet) first when allowed; if the free key is refused it
       switches to normal mode for an hour.
@@ -108,12 +122,14 @@ def _call_gemini(prompt: str):
     if not keys:
         raise GenerationError("Server is missing GEMINI_API_KEY (free key from aistudio.google.com/apikey).")
 
-    def make_body(search: bool) -> dict:
+    def make_body(search: bool, model: str = "") -> dict:
         body = {
             "systemInstruction": {"parts": [{"text": SYSTEM}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 8000},
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 16000},
         }
+        if (settings.GEMINI_THINKING_LEVEL and "gemini-3" in model and not state.get("no_thinking")):
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": settings.GEMINI_THINKING_LEVEL}
         if search:
             body["tools"] = [{"google_search": {}}]
         else:
@@ -121,7 +137,7 @@ def _call_gemini(prompt: str):
         return body
 
     mode = str(settings.GEMINI_USE_GOOGLE_SEARCH).lower()
-    deadline = time.monotonic() + 105          # stay below the 120 s server timeout
+    deadline = time.monotonic() + budget       # stay below the 120 s server timeout
     seen = {}                                  # status code -> count, for a clear final message
     state = {"last_error": "", "tried": set(), "first": True,
              "search": mode == "1" or (mode == "auto" and not cache.get("gemini_no_search"))}
@@ -140,7 +156,7 @@ def _call_gemini(prompt: str):
                 url = ("https://generativelanguage.googleapis.com/v1beta/models/"
                        f"{model}:generateContent?key={key}")
                 try:
-                    out = _http_json(url, make_body(state["search"]), timeout=min(25 if state["search"] else 55, left))
+                    out = _http_json(url, make_body(state["search"], model), timeout=min(25 if state["search"] else 90, left))
                     cand = out["candidates"][0]
                     text = "".join(p.get("text", "") for p in cand["content"]["parts"])
                     web = []
@@ -152,6 +168,10 @@ def _call_gemini(prompt: str):
                 except urllib.error.HTTPError as exc:
                     detail = exc.read().decode(errors="ignore")[:300]
                     state["last_error"] = f"{exc.code} on {model}: {detail}"
+                    if exc.code == 400 and "thinking" in detail.lower() and not state.get("no_thinking"):
+                        state["no_thinking"] = True
+                        tries -= 1
+                        continue
                     if state["search"] and mode == "auto" and exc.code in (400, 403, 429):
                         # live search is not allowed on this free key: turn it off and retry this model
                         state["search"] = False
@@ -221,8 +241,17 @@ def generate_paper(d: dict) -> dict:
                    "for the subject, and use a proper section-wise structure (A, B, C...).\n")
     if notes:
         prompt += f"\nReference notes from the internet:\n{notes}\n"
+    t0 = time.monotonic()
     text, web_sources = _call_gemini(prompt)
-    paper = _extract_json(text)
+    try:
+        paper = _extract_json(text)
+    except GenerationError:
+        left = 175 - (time.monotonic() - t0)
+        if left < 40:
+            raise
+        # one more try (the AI sometimes cuts the answer short or breaks the format)
+        text, web_sources = _call_gemini(prompt + "\nKeep the paper compact and make sure the JSON is complete.", left)
+        paper = _extract_json(text)
     paper["stream"] = d.get("stream", "")
     paper.setdefault("sections", [])
     paper.setdefault("answer_key", [])

@@ -1,1 +1,1 @@
-web: gunicorn config.wsgi --timeout 120
+web: gunicorn config.wsgi --workers 2 --threads 4 --timeout 120
