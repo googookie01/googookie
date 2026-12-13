@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 
 from django.conf import settings
+from django.core.cache import cache
 
 SYSTEM = """You are an experienced Indian school teacher and paper-setter.
 Set a fair, accurate question paper ONLY on the given chapter, in the style of the given board
@@ -74,58 +75,119 @@ def _extract_json(text: str) -> dict:
         raise GenerationError("Could not read the generated paper. Please try again.")
 
 
-def _call_gemini(prompt: str) -> str:
-    """Calls Gemini. If the model is busy (503) or limited (429), retries and tries backup models."""
-    if not settings.GEMINI_API_KEY:
+def _discover_models(key: str) -> list:
+    """Asks Google which Flash models this key can use right now (so old model names never break the site)."""
+    cached = cache.get("gemini_models")
+    if cached is not None:
+        return cached
+    found = []
+    try:
+        out = _http_json("https://generativelanguage.googleapis.com/v1beta/models"
+                         f"?pageSize=200&key={key}", timeout=15)
+        for m in out.get("models", []):
+            name = m.get("name", "").replace("models/", "")
+            if ("generateContent" in m.get("supportedGenerationMethods", []) and "flash" in name
+                    and not any(x in name for x in ("image", "tts", "audio", "live", "embed", "robotics", "computer"))):
+                found.append(name)
+    except Exception:
+        pass
+    # stable names before previews, 'lite' last, newest version first
+    found.sort(key=lambda n: ("preview" in n or "exp" in n, "lite" in n, [-ord(c) for c in n]))
+    cache.set("gemini_models", found, 6 * 3600)
+    return found
+
+
+def _call_gemini(prompt: str):
+    """Returns (text, web_sources).
+    - Tries Google Search grounding (live internet) first when allowed; if the free key is refused it
+      switches to normal mode for an hour.
+    - Retries when busy (503), tries backup models and backup keys, and finally asks Google for every
+      Flash model the key can use right now."""
+    keys = settings.GEMINI_API_KEYS
+    if not keys:
         raise GenerationError("Server is missing GEMINI_API_KEY (free key from aistudio.google.com/apikey).")
-    body = {
-        "systemInstruction": {"parts": [{"text": SYSTEM}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 8000},
-    }
-    if settings.GEMINI_USE_GOOGLE_SEARCH:  # needs paid plan on most models
-        body["tools"] = [{"google_search": {}}]
-    else:
-        body["generationConfig"]["responseMimeType"] = "application/json"
+
+    def make_body(search: bool) -> dict:
+        body = {
+            "systemInstruction": {"parts": [{"text": SYSTEM}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 8000},
+        }
+        if search:
+            body["tools"] = [{"google_search": {}}]
+        else:
+            body["generationConfig"]["responseMimeType"] = "application/json"
+        return body
+
+    mode = str(settings.GEMINI_USE_GOOGLE_SEARCH).lower()
+    deadline = time.monotonic() + 105          # stay below the 120 s server timeout
+    seen = {}                                  # status code -> count, for a clear final message
+    state = {"last_error": "", "tried": set(), "first": True,
+             "search": mode == "1" or (mode == "auto" and not cache.get("gemini_no_search"))}
+
+    def try_pairs(pairs):
+        for model, key in pairs:
+            if (model, key) in state["tried"]:
+                continue
+            state["tried"].add((model, key))
+            tries = 0
+            while tries < (2 if state["first"] else 1):
+                tries += 1
+                left = deadline - time.monotonic()
+                if left < 8:
+                    return None
+                url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+                       f"{model}:generateContent?key={key}")
+                try:
+                    out = _http_json(url, make_body(state["search"]), timeout=min(60, left))
+                    cand = out["candidates"][0]
+                    text = "".join(p.get("text", "") for p in cand["content"]["parts"])
+                    web = []
+                    for ch in cand.get("groundingMetadata", {}).get("groundingChunks", []):
+                        w = ch.get("web") or {}
+                        if w.get("title"):
+                            web.append(w["title"])
+                    return text, web
+                except urllib.error.HTTPError as exc:
+                    detail = exc.read().decode(errors="ignore")[:300]
+                    state["last_error"] = f"{exc.code} on {model}: {detail}"
+                    if state["search"] and mode == "auto" and exc.code in (400, 403, 429):
+                        # live search is not allowed on this free key: turn it off and retry this model
+                        state["search"] = False
+                        cache.set("gemini_no_search", True, 3600)
+                        tries -= 1
+                        continue
+                    seen[exc.code] = seen.get(exc.code, 0) + 1
+                    if exc.code in (400, 401, 403) and "quota" not in detail.lower():
+                        if len(keys) == 1:
+                            raise GenerationError(f"API key problem or bad request: {detail}")
+                        break
+                    if exc.code in (500, 502, 503, 504) and tries == 1 and state["first"]:
+                        time.sleep(3)
+                        continue
+                    break
+                except (KeyError, IndexError):
+                    state["last_error"] = "empty answer"
+                    break
+                except Exception as exc:       # timeouts / network
+                    state["last_error"] = str(exc)
+                    break
+            state["first"] = False
+        return None
 
     models = [settings.GEMINI_MODEL] + [m for m in settings.GEMINI_FALLBACK_MODELS if m != settings.GEMINI_MODEL]
-    deadline = time.monotonic() + 105          # stay below the 120 s server timeout
-    busy = False
-    last_error = ""
-    for model in models:
-        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent?key={settings.GEMINI_API_KEY}")
-        for attempt in range(2):
-            left = deadline - time.monotonic()
-            if left < 8:
-                break
-            try:
-                out = _http_json(url, body, timeout=min(60, left))
-                return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
-            except urllib.error.HTTPError as exc:
-                detail = exc.read().decode(errors="ignore")[:300]
-                last_error = f"{exc.code}: {detail}"
-                if exc.code in (500, 502, 503, 504, 429):
-                    busy = True
-                    if attempt == 0:
-                        time.sleep(3)          # short pause, then retry the same model once
-                        continue
-                    break                      # then move on to the next model
-                if exc.code == 404:
-                    break                      # model name not available: try the next one
-                if exc.code in (400, 401, 403):
-                    raise GenerationError(f"API key problem or bad request: {detail}")
-                break
-            except (KeyError, IndexError):
-                last_error = "empty answer"
-                break
-            except Exception as exc:           # timeouts / network
-                last_error = str(exc)
-                break
-    if busy:
-        raise GenerationError("The free AI is very busy right now. Please wait about a minute and click "
-                              "Generate again.")
-    raise GenerationError(f"Could not get a paper from the AI ({last_error}). Check GEMINI_MODEL and your key.")
+    result = try_pairs([(m, k) for m in models for k in keys])
+    if result is None and time.monotonic() < deadline - 10:
+        # use every other Flash model this key can currently use (each has its own free limit)
+        result = try_pairs([(m, k) for m in _discover_models(keys[0])[:6] for k in keys])
+    if result is not None:
+        return result
+    if seen.get(429) and not seen.get(503):
+        raise GenerationError("The free usage limit of the AI key is finished for now (too many papers in a short "
+                              "time). Please try again after a few minutes, or later today.")
+    if seen.get(503) or seen.get(429) or seen.get(500):
+        raise GenerationError("Google's free AI is very busy right now. Please wait a minute and click Generate again.")
+    raise GenerationError(f"Could not get a paper from the AI ({state['last_error']}). Check GEMINI_MODEL and your key.")
 
 
 def generate_paper(d: dict) -> dict:
@@ -146,9 +208,10 @@ def generate_paper(d: dict) -> dict:
                    "for the subject, and use a proper section-wise structure (A, B, C...).\n")
     if notes:
         prompt += f"\nReference notes from the internet:\n{notes}\n"
-    paper = _extract_json(_call_gemini(prompt))
+    text, web_sources = _call_gemini(prompt)
+    paper = _extract_json(text)
     paper["stream"] = d.get("stream", "")
     paper.setdefault("sections", [])
     paper.setdefault("answer_key", [])
-    paper["sources"] = list(paper.get("sources") or []) + sources
+    paper["sources"] = list(dict.fromkeys(list(paper.get("sources") or []) + web_sources + sources))
     return paper
