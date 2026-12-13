@@ -223,6 +223,27 @@ def _call_gemini(prompt: str, budget: float = 170):
     raise GenerationError(f"Could not get a paper from the AI ({state['last_error']}). Check GEMINI_MODEL and your key.")
 
 
+def _clean(text) -> str:
+    """Plain, tidy text: real line breaks, no markdown stars."""
+    if isinstance(text, (list, tuple)):
+        text = "\n".join(str(x) for x in text)
+    text = re.sub(r"\\n(?![a-z])", "\n", str(text))        # a literal backslash-n -> real line break
+    return re.sub(r"\*\*|__", "", text).strip()
+
+
+def _tidy_paper(paper: dict) -> None:
+    """Makes the answer key and the questions clean and consistent."""
+    out = []
+    for i, a in enumerate(paper.get("answer_key") or [], 1):
+        no, ans = (a.get("no", i), a.get("answer", "")) if isinstance(a, dict) else (i, a)
+        out.append({"no": no, "answer": _clean(ans)})
+    paper["answer_key"] = out
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            q["text"] = _clean(q.get("text", ""))
+            q["options"] = [_clean(o) for o in (q.get("options") or [])]
+
+
 def generate_paper(d: dict) -> dict:
     notes, sources = fetch_web_notes(d)
     prompt = (
@@ -254,6 +275,6 @@ def generate_paper(d: dict) -> dict:
         paper = _extract_json(text)
     paper["stream"] = d.get("stream", "")
     paper.setdefault("sections", [])
-    paper.setdefault("answer_key", [])
+    _tidy_paper(paper)
     paper["sources"] = list(dict.fromkeys(list(paper.get("sources") or []) + web_sources + sources))
     return paper

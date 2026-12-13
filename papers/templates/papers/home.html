@@ -33,6 +33,11 @@
   .q .n { min-width:30px; font-weight:700; color:var(--brand); } .q .m { margin-left:auto; font-weight:700; white-space:nowrap; }
   .opts { list-style:none; padding:0; margin:8px 0 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; }
   #key { display:none; }
+  .key-title { border-bottom:2px solid var(--brand); padding-bottom:6px; margin-bottom:12px; }
+  .key-row { display:flex; gap:12px; padding:7px 0; border-bottom:1px dashed var(--bs-border-color); align-items:flex-start; }
+  .key-row .kn { min-width:34px; height:28px; line-height:28px; text-align:center; font-weight:700; color:#fff;
+                 background:var(--brand2); border-radius:6px; flex:none; }
+  .key-row .ka { white-space:pre-line; flex:1; padding-top:2px; }
   #key.show { display:block; }
   .hp { position:absolute; left:-9999px; }
   .pdf-light { background:#fff !important; color:#000 !important; padding:6px; border:0 !important;
@@ -40,6 +45,9 @@
   .pdf-light .text-secondary { color:#444 !important; }
   .pdf-light .sec-title { background:#e9eef9 !important; color:#000 !important; border:1px solid #333; }
   .pdf-light .q { border-bottom:1px dashed #999; page-break-inside:avoid; } .pdf-light .q .n { color:#000; }
+  .pdf-light .key-row { page-break-inside:avoid; border-bottom:1px dashed #999; }
+  .pdf-light .key-row .kn { background:#e9eef9; color:#000; border:1px solid #333; }
+  .pdf-light .key-title { border-bottom:2px solid #000; }
   .pdf-light .paper-head { border-bottom:2px solid #000; }
   @media (max-width:576px){ .opts{grid-template-columns:1fr;} }
   @media print {
@@ -47,6 +55,7 @@
     body { background:#fff !important; color:#000 !important; }
     .noprint { display:none !important; }
     .paper-card { border:0; } .sec-title { background:#eee !important; color:#000 !important; border:1px solid #000; }
+    .key-row .kn { background:#eee !important; color:#000 !important; border:1px solid #000; } .key-row { page-break-inside:avoid; }
     .q .n { color:#000; } #key.show { display:block !important; page-break-before:always; }
   }
 </style>
@@ -163,17 +172,18 @@
     var name=((src.querySelector('h3')||{}).textContent||'question-paper').trim().toLowerCase()
              .replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+(withKey?'-with-answers':'')+'.pdf';
     var old=btn.innerHTML; btn.disabled=true; btn.innerHTML='Preparing PDF…';
+    var sx=window.scrollX, sy=window.scrollY; window.scrollTo(0,0);   // blank-PDF fix: render from the top of the page
     html2pdf().set({margin:[10,10,12,10],filename:name,image:{type:'jpeg',quality:0.95},
-      html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff'},
+      html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollX:0,scrollY:0},
       jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},
       pagebreak:{mode:['css','legacy'],avoid:['.q','.sec-title']}}).from(el).save()
-      .then(function(){ btn.disabled=false; btn.innerHTML=old; })
-      .catch(function(){ btn.disabled=false; btn.innerHTML=old; window.print(); });
+      .then(function(){ btn.disabled=false; btn.innerHTML=old; window.scrollTo(sx,sy); })
+      .catch(function(){ btn.disabled=false; btn.innerHTML=old; window.scrollTo(sx,sy); window.print(); });
   }
   // ---- render maths (LaTeX) with KaTeX ----
   function renderMath(){
     var root=document.querySelector('.paper-card'); if(!root||!window.renderMathInElement) return;
-    root.querySelectorAll('.opts li').forEach(function(li){   // options written without $...$
+    root.querySelectorAll('.opts li, .ka').forEach(function(li){   // options written without $...$
       var x=li.textContent;
       if(!/\$|\\\(/.test(x) && /\\[a-zA-Z]|\^|_\{/.test(x)) li.textContent='$'+x+'$';
     });
